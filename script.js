@@ -150,6 +150,7 @@ let currentResult = null;
 let revision = 0;
 let removalState = null;
 let comparisonState = null;
+let copyRequest = 0;
 let fileRequest = 0;
 let reportState = null;
 let shareState = null;
@@ -224,6 +225,7 @@ function setNotice(id, key, params = {}) {
 
 function invalidateActions() {
   revision++;
+  invalidateCopy();
   selectedCharacter = null;
   removalState = null;
   comparisonState = null;
@@ -334,8 +336,12 @@ function initInput() {
   document.getElementById('inputText').addEventListener('input', () => {
     invalidateActions();
     clearTimeout(analysisTimer);
-    if (document.getElementById('inputText').value.length > 20000) analysisTimer = setTimeout(renderAnalysis, 200);
-    else renderAnalysis();
+    if (document.getElementById('inputText').value.length > 20000) {
+      // The previous analysis is still visible during the debounce.
+      document.getElementById('copy-comparable').disabled = true;
+      for (const button of document.querySelectorAll('#hidden-content button')) button.disabled = true;
+      analysisTimer = setTimeout(renderAnalysis, 200);
+    } else renderAnalysis();
   });
   for (const radio of document.querySelectorAll('[name="input-mode"]')) radio.addEventListener('change', () => {
     invalidateActions();
@@ -480,13 +486,20 @@ function showCharDetail(char) {
   if (char.contextUnverified) detail.append(element('p', t('context.unverified')));
 }
 
+function invalidateCopy() {
+  copyRequest++;
+  setNotice('status', null);
+}
+
 async function copyText(text) {
+  invalidateCopy();
+  const request = copyRequest;
   try {
     if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') throw new Error('Clipboard unavailable');
     await navigator.clipboard.writeText(text);
-    setNotice('status', 'copy.success');
+    if (request === copyRequest) setNotice('status', 'copy.success');
   } catch {
-    setNotice('status', 'copy.failure');
+    if (request === copyRequest) setNotice('status', 'copy.failure');
   }
 }
 
@@ -520,6 +533,7 @@ function renderPanels(result) {
     level: t(token.wholeScriptConfusable ? 'level.wholeScript' : 'level.mixed')
   })));
   document.getElementById('comparable-panel').hidden = result.verdict === 'clean' || !result.comparableDiffers;
+  document.getElementById('copy-comparable').disabled = false;
   document.getElementById('comparable-text').textContent = result.comparable;
   document.getElementById('normalization-panel').hidden = !result.text;
   const forms = document.getElementById('normalization-list');
@@ -561,6 +575,7 @@ function initActions() {
     if (!removalState || removalState.revision !== revision) return;
     const index = Number(event.target.dataset.index);
     if (!removalState.plan.candidates.some(char => char.index === index)) return;
+    invalidateCopy();
     if (event.target.checked) removalState.selected.add(index);
     else removalState.selected.delete(index);
     renderRemovalPreview();
@@ -593,6 +608,7 @@ function interpretedComparison() {
 }
 
 function prepareRemoval() {
+  invalidateCopy();
   renderAnalysis();
   const decoded = interpretedInput();
   if (decoded.errors.length || currentResult.truncated) {
