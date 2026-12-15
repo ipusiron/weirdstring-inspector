@@ -71,3 +71,31 @@ test('comparison differences distinguish code point and UTF-16 positions and par
   const diff = A.compareTexts('a'.repeat(30) + 'b' + 'a'.repeat(30), 'a'.repeat(61)).firstDifference;
   assert.equal(Array.from(diff.contextA).length, 17);
 });
+
+test('clipboard feedback belongs to the latest request and current input only', async () => {
+  const vm = require('node:vm');
+  const source = require('node:fs').readFileSync(require.resolve('../script.js'), 'utf8');
+  const pending = [];
+  const status = {};
+  const ui = {
+    WeirdStringLogic: L, WeirdStringActions: A,
+    WeirdStringMessages: { format: (lang, key) => key },
+    document: { addEventListener() {}, getElementById: id => id === 'status' ? status : { replaceChildren() {} } },
+    navigator: { clipboard: { writeText: () => new Promise((resolve, reject) => pending.push({ resolve, reject })) } }
+  };
+  vm.runInNewContext(source, ui);
+  const first = ui.copyText('previous input');
+  ui.invalidateActions();
+  pending.shift().resolve();
+  await first;
+  assert.equal(status.textContent, '');
+
+  const older = ui.copyText('earlier click');
+  const latest = ui.copyText('later click');
+  pending.pop().reject(new Error('denied'));
+  await latest;
+  assert.equal(status.textContent, 'copy.failure');
+  pending.pop().resolve();
+  await older;
+  assert.equal(status.textContent, 'copy.failure');
+});
